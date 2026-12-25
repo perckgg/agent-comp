@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>agentflow</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/static/style.css">
+<script type="module" src="/static/app.js"></script>
+</head>
+<body>
+<header>
+  <h1 id="status" aria-live="polite">Đang kết nối</h1>
+  <div class="tools"><select id="runs" aria-label="Chọn lần chạy"></select><span id="clock"></span></div>
+  <p id="goal"></p>
+</header>
+<p id="notice" role="status" hidden></p>
+<div id="sheet" hidden><div id="lanes"></div><div id="axis"><span id="t0"></span><span id="t1"></span></div></div>
+<main id="main" hidden>
+  <section aria-labelledby="who">
+    <div class="top"><h2 id="who"></h2><button id="follow" hidden>Xem bước đang chạy</button></div>
+    <div class="scroll" id="feedbox" tabindex="0"><ul id="feed"></ul></div>
+  </section>
+  <section aria-label="Kết quả">
+    <div class="top"><div role="tablist" id="tabs"></div></div>
+    <div class="scroll" id="panel" role="tabpanel" tabindex="0"></div>
+  </section>
+</main>
+</body>
+</html>

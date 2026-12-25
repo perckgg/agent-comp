@@ -134,7 +134,7 @@ Khi đọc hoặc in biến môi trường, không hiển thị API key.
 Nếu output thật của agy khác format mà AntigravityAgent đang đọc, lưu một mẫu làm test rồi sửa adapter.
 ```
 
-File cần biết: `agentflow.py` (điều phối, adapter), `monitor.py` (server), `monitor.html` (giao diện), `demo.py`, `test_agentflow.py`. Monitor chỉ đọc `events.jsonl`, nên thêm thông tin lên màn hình gồm hai việc: ghi thêm event bằng `Flow.log`, rồi xử lý event đó trong hàm `apply` của `monitor.html`.
+Mã nguồn nằm trong thư mục `agentflow/`, test trong `tests/`. Muốn sửa hoặc thêm chức năng, xem bảng trong `docs/DEVELOPMENT.md`.
 
 Việc nên làm tiếp, theo thứ tự:
 
