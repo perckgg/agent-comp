@@ -27,19 +27,55 @@ Demo dùng agent đóng kịch bản sẵn, không gọi model nào. Nếu màn 
 | Agent | Cài | Đăng nhập |
 |---|---|---|
 | Claude | `irm https://claude.ai/install.ps1 \| iex` | Chạy `claude` một lần, chọn tài khoản claude.ai. Gói Pro trở lên, không cần API key |
-| Antigravity | `winget install Google.AntigravityCLI` | Chạy `agy` một lần, đăng nhập Google |
+| Antigravity (không bắt buộc) | `winget install Google.AntigravityCLI` | Chạy `agy` một lần, đăng nhập Google |
 | DeepSeek | Không cần cài, chạy trong Claude Code | Cần API key từ platform.deepseek.com |
 
 Nếu thiếu Git: `winget install Git.Git`. Git for Windows là bắt buộc, vì agent dev chạy test qua Git Bash. Cài xong phải mở PowerShell mới.
 
-Nhập key DeepSeek theo cách này để key không lưu trong lịch sử lệnh. Key chỉ có hiệu lực trong cửa sổ hiện tại:
+Ghi key DeepSeek vào file `.env` nằm cạnh `agentflow.py`, chưa có thì tạo mới. File này không vào git:
+
+```text
+DEEPSEEK_API_KEY=key-của-bạn
+```
 
 ```powershell
-$env:DEEPSEEK_API_KEY = Read-Host "DeepSeek API key"
 python agentflow.py --check
 ```
 
-`--check` gọi thật cả ba agent bằng một việc rất nhỏ. Chỉ đi tiếp khi cả ba dòng đều `PASS`.
+Biến môi trường đã đặt sẵn thì thắng file `.env`. agentflow không đọc `.env` của repo mà agent đang làm.
+
+`--check` gọi thật từng agent đang được chọn bằng một việc rất nhỏ. Chỉ đi tiếp khi mọi dòng đều `PASS`.
+
+### Chọn agent, model và effort cho từng vai
+
+Có bốn vai: `planner`, `tester`, `dev`, `reviewer`. Đổi cho một lần chạy bằng `--set`. Ví dụ không cài `agy` thì giao việc viết test cho Claude:
+
+```powershell
+python agentflow.py --check --set tester.agent=claude --set tester.model=sonnet --set dev.effort=max
+```
+
+### File cấu hình
+
+Mọi thứ dùng lâu dài nằm trong một file. Lệnh này tạo file nếu chưa có, rồi in ra các giá trị đang dùng:
+
+```powershell
+python agentflow.py --settings
+notepad D:\agentflow-data\config.toml
+```
+
+| Muốn đổi | Sửa ở bảng |
+|---|---|
+| Lệnh test, số vòng, thời gian chờ test | `[run]` |
+| Model, effort, thời gian chờ, đường dẫn CLI của một agent | `[agents.claude]`, `[agents.deepseek]`, `[agents.antigravity]` |
+| Ai làm vai nào | `[profiles.*]`, và `default_profile` để chọn |
+| Ngưỡng dung lượng trống | `[storage]` |
+| Cổng của monitor | `[monitor]` |
+
+- Cờ trên dòng lệnh thắng file. Dùng profile khác cho một lần chạy: `--profile <tên>`.
+- Model và effort ghi ở vai thắng model và effort ghi ở agent.
+- Effort: `low`, `medium`, `high`, `xhigh`, `max`. Mức nào agent không có thì agentflow in ra mức thật sự dùng.
+- `antigravity` chỉ nhận vai `tester`. Tên model của nó xem bằng `agy models`.
+- Không ghi API key vào file này, key nằm trong `.env`.
 
 ## 3. Chạy việc thật
 
@@ -58,9 +94,14 @@ python agentflow.py --repo C:\code\app --goal-file goal.md --test-cmd "python -m
 - Agent làm trên bản sao từ commit mới nhất (`HEAD`). Hãy commit thay đổi của bạn trước.
 - Dự án có virtualenv: dùng đường dẫn đầy đủ với dấu `/`, ví dụ `--test-cmd "C:/code/app/.venv/Scripts/python.exe -m pytest -q"`.
 - Dự án Node: thêm `--setup-cmd "npm ci" --test-cmd "npm test"`.
+- Trước khi gọi agent, agentflow chạy thử lệnh test một lần trên commit mới nhất. Lệnh hỏng hoặc test cũ đang fail thì dừng luôn, không tốn quota.
+- Lệnh test báo lỗi chỉ vì repo chưa có test nào (`npm test` hay gặp): thêm `--allow-failing-baseline`. `pytest` thì không cần.
+- Agent không được sửa cấu hình test như `pytest.ini`, `jest.config.js`. Cần đổi thì bạn tự đổi và commit trước.
 - Refactor, khi test mới có thể pass ngay từ đầu: thêm `--no-red-check`.
 - Dừng giữa chừng: `Ctrl+C` ở cửa sổ `agentflow.py`. Đóng monitor không làm dừng agent.
 - Tắt chế độ sleep của máy khi chạy lâu.
+- Log, bản sao repo, file tạm và cache nằm trong thư mục `agentflow-data` ở gốc ổ đĩa chứa agentflow, ví dụ `D:\agentflow-data`. Đổi chỗ khác: `$env:AGENTFLOW_HOME = "E:\noi-khac"`, đặt giống nhau ở cả cửa sổ chạy monitor.
+- agentflow không bắt đầu khi ổ chứa dữ liệu còn dưới 5 GB hoặc ổ hệ thống còn dưới 2 GB. Đổi ngưỡng bằng `--min-free-data` và `--min-free-system`.
 
 Kết quả nằm ở branch `agentflow/<mã lần chạy>`, không tự merge. Đọc diff rồi mới merge:
 
@@ -90,7 +131,9 @@ git worktree remove --force <đường dẫn worktree mà agentflow in ra>
 2. Test mới phải fail khi chưa có feature. Test pass sẵn thì bị trả lại.
 3. Orchestrator tự chạy test, không tin lời agent.
 4. Chỉ được duyệt khi test pass **và** reviewer đánh dấu đạt mọi tiêu chí.
-5. Claude chỉ có quyền đọc. Dev chỉ được chạy đúng lệnh test.
+5. Planner và reviewer chỉ có quyền đọc. Dev chỉ được chạy đúng lệnh test.
+6. Không agent nào sửa được cấu hình test hoặc tạo file trùng tên công cụ test.
+7. Công cụ đọc, ghi file của Claude và DeepSeek chỉ dùng được trong bản sao repo.
 
 Đừng nới các quy tắc này để agent chạy qua. Chúng là lý do kết quả đáng tin.
 
@@ -106,10 +149,10 @@ git worktree remove --force <đường dẫn worktree mà agentflow in ra>
 
 ## 7. Rủi ro
 
-- **Code do agent viết chạy trực tiếp trên máy bạn** khi test, với quyền của bạn. Claude Code không có sandbox trên Windows thuần. Với repo lạ hoặc goal liên quan đến xóa file, hãy chạy trong WSL 2 hoặc máy ảo.
+- **Code do agent viết chạy trực tiếp trên máy bạn** khi test, với quyền của bạn. Agent bị giới hạn trong bản sao repo, nhưng code mà nó viết thì không: khi test chạy, code đó đọc được cả file `.env`. Claude Code không có sandbox trên Windows thuần. Với repo lạ hoặc goal liên quan đến xóa file, hãy chạy trong WSL 2 hoặc máy ảo.
 - **Code được gửi tới Anthropic, Google và DeepSeek.** Không dùng với repo công ty khi chưa được phép.
 - **Quota Claude** dùng chung với chat và Claude Code của bạn. Mỗi lần chạy gọi Claude 1 lần để lập kế hoạch và tối đa 6 lần để review, chưa tính lần thử lại.
-- **Màn hình chỉ mở trên máy bạn** (`127.0.0.1`) và chỉ đọc. Log có thể chứa nội dung code, nằm ở `%USERPROFILE%\agentflow-runs`.
+- **Màn hình chỉ mở trên máy bạn** (`127.0.0.1`) và chỉ đọc. Log có thể chứa nội dung code, nằm ở `D:\agentflow-data\runs` (xem mục 3).
 
 ## 8. Lỗi thường gặp
 
@@ -120,6 +163,7 @@ git worktree remove --force <đường dẫn worktree mà agentflow in ra>
 | `authentication required` | Chạy `agy` hoặc `claude` một lần để đăng nhập lại |
 | `replied, but did not do the task` | Agent bị từ chối quyền ghi file. Xem dòng lỗi in ngay phía trên |
 | `python` mở Microsoft Store | Cài Python bằng `winget install Python.Python.3.13` |
+| `Not started: C: has ... GB free` | Dọn bớt ổ được nêu tên, hoặc đổi ngưỡng bằng tùy chọn ghi trong thông báo |
 | `Port 8765 is not available` | `python monitor.py --port 8766` |
 
 ## 9. Giao cho Claude Code trên máy

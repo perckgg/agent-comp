@@ -52,13 +52,16 @@ agentflow/
   cli.py            đọc tham số
   check.py          --check
   config.py         cấu hình một lần chạy
-  profiles.py       đọc config.toml, --profile, --set  [mới]
+  settings.py       đọc và kiểm tra config.toml; config_template.toml là file mẫu
+  profiles.py       chọn vai từ profile và --set
+  env_file.py       đọc key trong .env cạnh agentflow.py
   paths.py          mọi vị trí ghi đĩa
   console.py        hiển thị tiếng Việt trên console Windows
-  process.py        chạy và dừng tiến trình con
+  process.py        chạy tiến trình con, đọc output
+  process_tree.py   dừng một chương trình cùng mọi thứ nó khởi động
   prompts.py        prompt và schema
   agents/           base, claude_code, antigravity, registry
-  core/             flow, workspace, gate, events; router, state  [mới]
+  core/             flow, preflight, workspace, ownership, gate, events; router, state  [mới]
   monitor/          server, runs, static/
   demo.py
 tests/              test_flow, test_agents, test_monitor, test_layers
@@ -66,18 +69,18 @@ tests/              test_flow, test_agents, test_monitor, test_layers
 
 | Thành phần | Module |
 |---|---|
-| CLI | `cli.py`, `check.py`, `config.py`, `profiles.py` **[mới]** |
-| Flow | `core/flow.py`, `core/workspace.py` (worktree, commit, quyền sở hữu file), `core/events.py`, `core/router.py` **[mới]** (chọn bước tiếp theo) |
+| CLI | `cli.py`, `check.py`, `config.py`, `settings.py`, `profiles.py` |
+| Flow | `core/flow.py`, `core/preflight.py` (điều kiện trước khi chạy), `core/workspace.py` (worktree, commit), `core/ownership.py` (ai được sửa file nào), `core/events.py`, `core/router.py` **[mới]** (chọn bước tiếp theo) |
 | Adapter agent | `agents/` |
 | Gate | `core/gate.py` |
 | Kho dữ liệu **[mới]** | `paths.py` cho đường dẫn, biến môi trường và dung lượng; `core/state.py` **[mới]** cho `state.json` và `control.jsonl` |
 | Monitor | `monitor/` |
 
-Quy tắc phụ thuộc. Hai quy tắc đầu do `tests/test_layers.py` ép buộc:
+Quy tắc phụ thuộc, do `tests/test_layers.py` ép buộc:
 
 - `core/` chỉ biết hợp đồng trong `agents/base.py`, không import adapter cụ thể. `agents/registry.py` là nơi duy nhất chọn adapter.
 - `monitor/` chỉ dùng `paths.py`, `console.py` và các file dữ liệu, không import `core/`.
-- Chỉ `paths.py` được quyết định ghi vào đâu. Module khác không tự gọi `tempfile` hay `Path.home()` (STO-1, STO-2). **Chưa đạt:** `check.py` và `demo.py` còn gọi `tempfile`, và chưa có test cho quy tắc này. Làm cùng STO-2.
+- Chỉ `paths.py` được quyết định ghi vào đâu. Module khác không tự gọi `tempfile` hay `Path.home()` (STO-1, STO-2).
 
 ## 3. Vòng đời một lần chạy
 
@@ -104,23 +107,26 @@ stateDiagram-v2
     Review --> ESCALATED: cần người quyết định
 ```
 
-`Preflight` và `ChoDuyet` là **[mới]**. Ba đường dừng áp dụng ở mọi bước nên không vẽ: `MAX_ROUNDS` khi hết vòng, `ERROR` khi agent lỗi hai lần, `STOPPED` khi người dùng dừng. Dev hoặc tester hai lần liên tiếp không đổi gì cũng thành `STUCK`.
+`ChoDuyet` là **[mới]**. `Preflight` đã có bước kiểm tra dung lượng, chưa chạy thử lệnh test. Ba đường dừng áp dụng ở mọi bước nên không vẽ: `MAX_ROUNDS` khi hết vòng, `ERROR` khi agent lỗi hai lần, `STOPPED` khi người dùng dừng. Dev hoặc tester hai lần liên tiếp không đổi gì cũng thành `STUCK`.
 
-**Preflight [mới]** chạy theo thứ tự, dừng ở lỗi đầu tiên:
+**Preflight** (`core/preflight.py`) chạy theo thứ tự, dừng ở lỗi đầu tiên:
 
 1. Dung lượng ổ dữ liệu và ổ C (STO-3).
 2. Repo là git và có commit.
 3. Tạo bản sao, chạy `--setup-cmd` nếu có.
-4. Chạy lệnh test trên `HEAD` (RUN-5):
+4. Chạy lệnh test trên `HEAD` (RUN-5, `baseline_problem` trong `core/gate.py`):
 
 | Kết quả | Hành động |
 |---|---|
 | Exit 0 | Đi tiếp |
 | `pytest` exit 5, không có test nào | Đi tiếp |
 | Không tìm thấy chương trình hoặc thiếu module test | Dừng, báo cần cài gì |
+| Chạy quá thời gian chờ | Dừng, báo tăng `test_timeout_minutes` |
 | Exit khác | Dừng, báo test đang fail sẵn kèm log |
 
-Công cụ khác `pytest` không có mã riêng cho "không có test". Với chúng, người dùng dùng `--allow-failing-baseline` **[mới]** để đi tiếp.
+Dừng ở đây thì chưa agent nào được gọi, nên bản sao và branch vừa tạo được xóa luôn. Log vẫn giữ.
+
+Công cụ khác `pytest` không có mã riêng cho "không có test". Với chúng, người dùng dùng `--allow-failing-baseline` hoặc `allow_failing_baseline` trong `config.toml` để đi tiếp.
 
 ## 4. Quyền sở hữu file
 
@@ -130,27 +136,33 @@ Sau mỗi lượt, orchestrator so các file đã đổi với quyền của age
 |---|---|---|---|
 | File test, theo `test_globs` | Ghi | Không | Hoàn tác nếu sai |
 | Code | Không | Ghi | Hoàn tác nếu sai |
-| Cấu hình test, theo `protected_globs` **[mới]** | Không | Không | Luôn hoàn tác (GATE-4) |
-| `pyproject.toml`, `setup.cfg`, `package.json` | Không | Ghi | Giữ, ghi event `config_changed` **[mới]** và đưa vào phần đầu của `gate.md` cho reviewer (GATE-5) |
+| Cấu hình test và file trùng tên công cụ test, theo `PROTECTED_GLOBS` | Không | Không | Luôn hoàn tác (GATE-4) |
+| `pyproject.toml`, `setup.cfg`, `package.json` | Không | Ghi | Giữ, ghi event `config_changed`, đưa vào phần đầu của `gate.md` cho reviewer và nhắc người dùng lúc kết thúc (GATE-5). Đổi phần cấu hình test bên trong thì hoàn tác cả file |
 | `.agentflow/` | Đọc | Đọc | Ghi lại mỗi lượt, không bao giờ commit |
 
-`protected_globs` mặc định: `pytest.ini`, `.pytest.ini`, `tox.ini`, `pytest.py`, `pytest/*`, `jest.config.*`, `vitest.config.*`. `protected_globs` được xét trước `test_globs`. Dự án cần đổi các file này thì người dùng tự đổi và commit trước khi chạy.
+`PROTECTED_GLOBS` nằm trong `core/ownership.py`, được xét trước `test_globs`. Nó gồm `pytest.ini`, `tox.ini`, cấu hình Jest, Vitest, Playwright, Mocha, và các file trùng tên công cụ như `pytest.py`, `unittest.py`, `jest.cmd`. Dự án cần đổi các file này thì người dùng tự đổi và commit trước khi chạy.
+
+**File bị git bỏ qua:** dev có thể thêm `pytest.py` vào `.gitignore` rồi tạo file đó. Nó sẽ quyết định kết quả test mà không hiện trong diff. Vì vậy sau lệnh chuẩn bị, orchestrator ghi lại những file test và công cụ test đang bị git bỏ qua. File mới thuộc nhóm này bị xóa sau mỗi lượt và mỗi lần chạy test. Sửa một file có sẵn trong `node_modules` thì chưa phát hiện được.
+
+**Thoát sớm:** code gọi `os._exit(0)` làm tiến trình test kết thúc với mã 0. Với `pytest`, gate yêu cầu thêm file báo cáo mà pytest chỉ ghi ở cuối; không có file này thì không tính là pass.
 
 `pytest.py` nằm trong danh sách vì `python -m pytest` tìm trong thư mục hiện tại trước. Một file trùng tên ở gốc repo sẽ chạy thay cho pytest thật. Đã thử trên máy này với `python -m pip` và một file `pip.py`.
 
 ## 5. Dữ liệu trên đĩa
 
 ```text
-D:\agentflow-data\                  AGENTFLOW_HOME  [mới]
-  config.toml                       profile của người dùng  [mới]
-  cache\pip, cache\npm              dùng chung giữa các lần chạy  [mới]
+D:\agentflow-data\                  AGENTFLOW_HOME
+  config.toml                       cấu hình của người dùng, không bắt buộc
+  cache\pip, cache\npm              dùng chung giữa các lần chạy
+  check\, demo\                     thư mục làm việc của --check và demo
+  tests\                            file tạm khi chạy test của agentflow
   runs\
     <repo>-<YYYYMMDD-HHMMSS>\
       events.jsonl                  nhật ký, chỉ ghi thêm
       state.json                    trạng thái để chạy tiếp  [mới]
       control.jsonl                 lệnh từ người dùng  [mới]
       alive                         nhịp tim, 3 giây một lần
-      tmp\                          TEMP của lần chạy, xóa khi kết thúc  [mới]
+      tmp\                          TEMP của lần chạy, xóa khi kết thúc
       wt\                           bản sao repo, xóa khi "Đã đạt"
 ```
 
@@ -165,7 +177,7 @@ D:\agentflow-data\                  AGENTFLOW_HOME  [mới]
 |---|---|
 | `TEMP`, `TMP`, `TMPDIR` | `runs\<mã>\tmp` |
 | `PIP_CACHE_DIR` | `cache\pip` |
-| `npm_config_cache` | `cache\npm` |
+| `NPM_CONFIG_CACHE` | `cache\npm` |
 
 **Phần vẫn nằm trên ổ C:** bản cài Claude Code và `agy`, thông tin đăng nhập của chúng, và log riêng của `agy` nếu có. Đo dung lượng `agy` trước và sau khi cài ở M2.
 
@@ -193,10 +205,12 @@ Thêm một agent mới là thêm một class theo hợp đồng này, không s�
 | DeepSeek | `claude -p` với địa chỉ API của DeepSeek | Như trên, thêm `Edit`, `Write` và đúng lệnh test |
 | Antigravity | `agy -p --mode accept-edits --sandbox` | Theo sandbox của `agy` |
 
-**[mới]** Thêm hai cờ cho `claude`, cả hai có trong bản 2.1.330 trên máy này:
+Hai cờ của `claude`, cả hai có trong bản 2.1.330 trên máy này:
 
-- `--no-session-persistence`: không lưu lịch sử phiên lên ổ C (STO-4).
-- `--restricted`: giới hạn công cụ file trong thư mục làm việc và bỏ qua cài đặt cá nhân (SEC-3). Phải thử thật trước khi chốt, xem mục 9.
+- `--no-session-persistence`: không lưu lịch sử phiên lên ổ C (STO-4). Đã dùng, và đã kiểm tra với Claude thật.
+- `--restricted`: giới hạn công cụ file trong thư mục làm việc và bỏ qua cài đặt cá nhân, gồm cả hook (SEC-3). Đã thử với Claude và DeepSeek thật trong một git worktree: đọc, tìm, ghi ra ngoài đều bị từ chối, kể cả repo gốc và `.git/hooks`.
+
+**Giới hạn còn lại của SEC-3:** dev viết code, rồi lệnh test chạy code đó với quyền của người dùng. Code này về lý thuyết vẫn đọc được mọi file mà người dùng đọc được. Chặn hẳn thì phải chạy cả lần chạy trong container hoặc máy ảo. `agy` chưa được thử.
 
 ### 6.2 events.jsonl
 
@@ -211,11 +225,13 @@ Mỗi dòng là một JSON có `ts`, `event`, `round`. Chỉ ghi thêm, không s
 | `commit`, `violation` | `role`; `files` / `reverted` |
 | `gate` | `step`, `passed`, `exit`, `seconds`, `output` |
 | `review` | `step`, `verdict`, `issues`, `criteria` |
-| `finish` | `status`, `rounds`, `detail` |
-| `preflight`, `config_changed`, `waiting`, `resume` **[mới]** | Kết quả kiểm tra / `files` / lý do chờ / bước tiếp tục |
+| `finish` | `status`, `rounds`, `detail`, `config_changes`; `kept` là `false` khi chưa agent nào được gọi và branch đã bị xóa |
+| `preflight` | `step`, `ok`, `exit`, `seconds`, `output`, `reason`. Kết quả thử lệnh test trên `HEAD` |
+| `config_changed` | `role`, `files` |
+| `waiting`, `resume` **[mới]** | Lý do chờ / bước tiếp tục |
 | `decide` **[mới]** | `step`, `options`, `choice`, `reason`, `fallback` |
 
-Trường thêm cho ROLE-8 **[mới]**: `run` có `roles` (agent, model, effort của từng vai) và `orchestrator`; `start` có `model`, `effort`; `done` có `model_used` khi CLI cho biết. Trường `agents` cũ giữ nguyên.
+Trường cho ROLE-8: `run` có `roles` (agent, model, effort thật sự dùng và ghi chú của từng vai); **[mới]** `orchestrator`; `start` có `model`, `effort`; `done` có `model_used` khi CLI cho biết. Trường `agents` cũ giữ nguyên.
 
 Quy tắc tương thích: chỉ thêm event hoặc trường mới, không đổi nghĩa cái cũ. Màn hình bỏ qua event lạ. Sau `finish` có thể có `resume`, khi đó lần chạy được coi là đang chạy lại.
 
@@ -258,9 +274,19 @@ Phần agent làm dở trong bước bị ngắt sẽ bị bỏ. `ESCALATED` kh�
 
 Dùng file thay vì tín hiệu hệ điều hành vì Windows không gửi `Ctrl+C` sang cửa sổ khác một cách ổn định. CLI và workspace nhờ vậy dùng chung một đường.
 
-### 6.5 Cấu hình vai, model và effort **[mới]**
+### 6.5 File cấu hình
 
-File `config.toml` trong thư mục dữ liệu, đọc bằng `tomllib` có sẵn từ Python 3.11:
+File `config.toml` trong thư mục dữ liệu, đọc bằng `tomllib` có sẵn từ Python 3.11. `python agentflow.py --settings` tạo file này từ `config_template.toml`, trong đó có đủ mọi setting kèm chú thích:
+
+| Bảng | Nội dung |
+|---|---|
+| `[run]` | Lệnh test, lệnh chuẩn bị, file của tester, số vòng, thời gian chờ |
+| `[storage]` | Ngưỡng dung lượng trống |
+| `[monitor]` | Cổng, tự mở trình duyệt |
+| `[agents.claude]`, `[agents.deepseek]`, `[agents.antigravity]` | Model, effort, thời gian chờ, đường dẫn CLI hoặc địa chỉ API |
+| `[profiles.<tên>.roles]`, `[profiles.<tên>.instructions]` | Ai làm vai nào, chỉ dẫn riêng |
+
+`settings.py` khai báo mỗi bảng bằng một dataclass, nên tên, kiểu và mặc định chỉ nằm ở một chỗ. Test giữ cho file mẫu khớp với mặc định đó. Ví dụ phần chọn vai:
 
 ```toml
 default_profile = "can-bang"
@@ -273,22 +299,16 @@ reviewer = { agent = "claude",      model = "opus", effort = "high" }
 
 [profiles.can-bang.instructions]
 dev = "Theo quy ước đặt tên có sẵn trong repo."
-
-[profiles.can-bang.orchestrator]
-mode = "rules"
-max_rounds = 6
-review_after_red = 2
-idle_limit = 2
-agent_retries = 1
-approve_plan = false
 ```
 
-Giá trị trên là ví dụ, chưa đo. Khi chưa có file này, agentflow chạy như hiện nay.
+Giá trị trên là ví dụ, chưa đo. Khi chưa có file này, agentflow dùng agent mặc định.
 
-**Thứ tự ưu tiên:** `--set` và cờ dòng lệnh, rồi profile, rồi biến môi trường cũ (`DEEPSEEK_MODEL`), rồi mặc định của CLI.
+**Thứ tự ưu tiên:** `--set` và cờ dòng lệnh, rồi profile, rồi `[agents.*]`, rồi biến môi trường cũ (`DEEPSEEK_MODEL`, `DEEPSEEK_BASE_URL`), rồi mặc định của CLI.
 
-- File cấu hình không chứa API key. Có trường lạ thì báo lỗi, không bỏ qua.
-- Đọc một lần lúc bắt đầu rồi lưu vào `state.json`. Không tự đọc cấu hình từ repo đích, để agent hoặc repo lạ không đổi được luật.
+- File cấu hình không chứa API key. Key nằm trong `.env` cạnh `agentflow.py`, file này bị git bỏ qua. Chỉ nhận tên biến thuộc nhóm bị lọc khỏi lệnh test và agent khác (SEC-1). Có trường lạ thì báo lỗi, không bỏ qua.
+- `base_url` của DeepSeek phải là `https://` hoặc địa chỉ trên chính máy này, vì API key được gửi tới đó.
+- Đổi agent bằng `--set` thì model và effort cũ của vai đó bị bỏ, vì tên model của agent này vô nghĩa với agent khác.
+- Đọc một lần lúc bắt đầu. **[mới]** Lưu vào `state.json` để chạy tiếp. Không tự đọc cấu hình từ repo đích, để agent hoặc repo lạ không đổi được luật.
 
 Mỗi vai thành một `RoleSpec(agent, model, effort, instructions)`. `registry.py` nhận vai cùng `RoleSpec` và tạo một adapter riêng. Quyền lấy từ vai:
 
@@ -298,17 +318,17 @@ Mỗi vai thành một `RoleSpec(agent, model, effort, instructions)`. `registry
 | `tester` | Ghi file | Cả ba |
 | `dev` | Ghi file, chạy lệnh test | `claude`, `deepseek`; `antigravity` chỉ khi V8 đạt |
 
-Sau lượt của vai chỉ đọc, workspace bỏ mọi thay đổi trong bản sao (ROLE-5).
+Sau lượt của vai chỉ đọc, workspace bỏ mọi thay đổi trong bản sao, kể cả commit do agent tự tạo (ROLE-5).
 
 **Cách truyền xuống từng CLI:**
 
 | Agent | Model | Effort | Lưu ý |
 |---|---|---|---|
 | `claude` | `--model`, nhận tên ngắn như `opus` hoặc tên đầy đủ | `--effort` | Mức model không có thì CLI tự hạ xuống mức gần nhất bên dưới |
-| `deepseek` | Đặt cùng lúc các biến `ANTHROPIC_MODEL`, `ANTHROPIC_DEFAULT_OPUS_MODEL`, `ANTHROPIC_DEFAULT_SONNET_MODEL` | `CLAUDE_CODE_EFFORT_LEVEL`; tài liệu DeepSeek khuyên dùng `max` | DeepSeek chỉ có ba mức `low`, `high`, `max`; `medium` và `xhigh` được tính là `high`. Claude Code có thể không gửi effort với tên model lạ (V7) |
+| `deepseek` | Đặt cùng lúc các biến `ANTHROPIC_MODEL`, `ANTHROPIC_DEFAULT_OPUS_MODEL`, `ANTHROPIC_DEFAULT_SONNET_MODEL` | Cũng là `--effort`; tài liệu DeepSeek khuyên dùng `max` | DeepSeek chỉ có ba mức `low`, `high`, `max`; `medium` và `xhigh` được tính là `high` |
 | `antigravity` | `--model`, tên lấy từ `agy models` | `--effort` | Tên model có thể đã chứa mức, ví dụ đuôi `-medium`. Khi đó không cho đặt thêm effort, vì tài liệu không nói bên nào thắng |
 
-Mỗi adapter có hàm `effective_effort(model, effort)` trả về mức thật sự được dùng, hoặc "không rõ". CLI in kết quả này lúc bắt đầu (ROLE-3).
+Mỗi adapter có một hàm (`claude_effort`, `deepseek_effort`, `antigravity_effort`) trả về mức thật sự được dùng và lý do nếu khác mức đã chọn. CLI in kết quả này lúc bắt đầu, log và màn hình cũng ghi (ROLE-3). Với Claude, bảng mức dựa trên tài liệu của Claude Code; tên model lạ thì giữ nguyên mức đã chọn.
 
 ### 6.6 Chọn bước tiếp theo **[mới]**
 
@@ -316,11 +336,23 @@ Phần chọn bước trong `_develop` tách ra `core/router.py`. Code tính cá
 
 | Tình hình | Bước hợp lệ | Luật mặc định |
 |---|---|---|
-| Test fail | `dev`, `test`, `review`, `escalate` | `dev`; đủ `review_after_red` lần thì `review` |
+| Test fail | `dev`, `test`, `review`, `escalate` | `dev`; cứ mỗi `review_after_red` lần fail liên tiếp thì `review` |
 | Test pass, chưa kiểm định | `review` | `review` |
 | Reviewer yêu cầu sửa | `dev`, `test`, `escalate` | Theo kết luận của reviewer |
 | Test pass, reviewer duyệt đủ tiêu chí | Kết thúc `APPROVED` | Code quyết định, không hỏi router |
 | Hết vòng, hoặc không đổi gì quá `idle_limit` | Kết thúc | Code quyết định, không hỏi router |
+
+Cấu hình thêm vào profile. Hiện file cấu hình còn từ chối bảng này:
+
+```toml
+[profiles.can-bang.orchestrator]
+mode = "rules"
+max_rounds = 6
+review_after_red = 2
+idle_limit = 2
+agent_retries = 1
+approve_plan = false      # từ M3
+```
 
 - **`RulesRouter`** làm đúng cột "Luật mặc định". Với cấu hình mặc định, kết quả phải giống hệt code hiện tại.
 - **`AgentRouter`** (M3) chỉ gọi model khi có từ hai bước hợp lệ trở lên. Đầu vào là kế hoạch, các bước đã qua, log test và nhận xét của reviewer. Đầu ra theo schema `{choice, reason, instructions}`. `instructions` được nối vào `feedback.md` cho agent nhận việc.
@@ -355,37 +387,99 @@ Chi phí của chế độ `agent` là thêm tối đa một lượt gọi model
 | A4 | CLI trước, workspace sau | Rủi ro lớn nhất nằm ở agent thật và Windows | Phải dùng dòng lệnh cho tới M4 |
 | A5 | Dữ liệu ở `D:\agentflow-data` | Ổ C còn khoảng 11 GB, ổ D còn 91 GB | Thêm một thư mục ở gốc ổ D |
 | A6 | Quyền gắn với vai, model gắn với cấu hình | Đổi model không làm thay đổi mức an toàn | Một số tổ hợp agent và vai bị chặn |
+| A7 | Trên Windows, mỗi agent chạy trong một Job Object | Agent thoát trước hoặc agentflow bị tắt đột ngột thì tiến trình con vẫn bị dừng; `taskkill` không làm được việc này | Thêm khoảng 90 dòng, phần lớn là gọi Windows API |
 
 ## 9. Phải thử thật trước khi chốt
 
 | # | Câu hỏi | Cách thử | Nếu không được |
 |---|---|---|---|
-| V1 | Toàn bộ test và demo có chạy trên Windows? | **Có**, khi `TEMP` và `AGENTFLOW_HOME` được đặt sang ổ D: 23 test pass, demo đạt sau 4 vòng (Python 3.12.10). Còn phải thử với giá trị mặc định sau STO-1, STO-2 | Sửa code, thêm test |
-| V2 | `--restricted` có chặn ghi ra ngoài, mà vẫn cho dev chạy lệnh test và giữ đăng nhập? | Hai lượt gọi nhỏ, một cho Claude, một cho DeepSeek | Dùng quyền theo đường dẫn trong `--allowedTools` |
-| V3 | `--restricted` có chặn dev sửa `package.json` hoặc `pyproject.toml` không? | Gọi dev sửa thử hai file | Như V2 |
+| V1 | Toàn bộ test và demo có chạy trên Windows? | **Có**, khi `TEMP` và `AGENTFLOW_HOME` được đặt sang ổ D: 23 test pass, demo đạt sau 4 vòng (Python 3.12.10). Với giá trị mặc định, sau STO-1 đến 3: 36 test pass, demo đạt sau 4 vòng, không có file mới trên ổ C | Sửa code, thêm test |
+| V2 | `--restricted` có chặn ghi ra ngoài, mà vẫn cho dev chạy lệnh test và giữ đăng nhập? | **Có**, đã thử với cả Claude và DeepSeek, bản 2.1.330 | Đã chốt dùng |
+| V3 | `--restricted` có chặn dev sửa `package.json` hoặc `pyproject.toml` không? | **Không chặn**, dev vẫn sửa được | Đã chốt dùng |
 | V4 | Output của `agy` có đúng định dạng adapter đang đọc? | `--check`, lưu một mẫu làm test | Sửa adapter |
 | V5 | `agy` tốn bao nhiêu dung lượng ổ C? | Đo trước và sau khi cài | Đổi tester sang một phiên Claude Code khác |
 
 | V6 | Bản `agy` cài được có in ra khi bị chuyển hướng output không? | `--check`; các bản đầu trên Windows từng mất output, theo issue 76 thì sửa ở 1.1.1 | Yêu cầu bản mới hơn |
-| V7 | Effort có tới được DeepSeek khi đi qua Claude Code không? | Chạy cùng một câu với `low` và `max`, so token suy luận | Khai báo khả năng của model bằng biến `ANTHROPIC_DEFAULT_OPUS_MODEL_SUPPORTED_CAPABILITIES`, hoặc báo "không rõ" |
+| V7 | Effort có tới được DeepSeek khi đi qua Claude Code không? | **Claude Code 2.1.330 có gửi**, đã xem yêu cầu thật qua một server giả trên máy. Còn phải so token suy luận với DeepSeek thật ở `low` và `max` | Khai báo khả năng của model bằng biến `ANTHROPIC_DEFAULT_OPUS_MODEL_SUPPORTED_CAPABILITIES`, hoặc báo "không rõ" |
 | V8 | `agy` có chế độ chỉ đọc, và giới hạn được đúng một lệnh không? | Đọc `agy --help`, thử ghi file ở chế độ đó | Giữ `antigravity` chỉ cho vai `tester` |
 
 ## 10. Thứ tự làm và cách kiểm chứng
 
 | Mốc | Việc | Yêu cầu | Kiểm chứng |
 |---|---|---|---|
-| M1 | `paths.py`: đổi vị trí mặc định, thêm biến môi trường và kiểm tra dung lượng. Demo và `--check` dùng theo, bỏ `tempfile`. Thêm quy tắc 3 vào `test_layers.py` | STO-1, 2, 3 | Test giả lập ổ đầy; test không có file mới ngoài thư mục dữ liệu |
-| M1 | Chạy lại test và demo với giá trị mặc định | V1 | Kịch bản M1 trong spec 1 |
-| M2 | `protected_globs`, thêm glob JavaScript, `config_changed` | GATE-4, 5, 6 | Test dev tạo `pytest.py`; test tester viết `a.test.js` |
-| M2 | Chạy lệnh test trên `HEAD` trước | RUN-5 | Test lệnh sai tên, test cũ fail, repo chưa có test |
-| M2 | Cờ mới của `claude`, `--check` từng agent, lọc key | STO-4, SEC-2, 3, RUN-4 | V2, V3 và test với CLI giả |
-| M2 | `profiles.py`, `RoleSpec`, `--profile`, `--set`, model và effort trong adapter, log và màn hình | ROLE-1 đến 8 | Test CLI giả nhận đúng cờ; test cấu hình sai; V6, V7, V8 |
-| M2 | Tách `core/router.py` với `RulesRouter`, đưa các ngưỡng ra cấu hình | ORC-1, 2 | Test cũ giữ nguyên và vẫn pass; test từng ngưỡng |
+| M1, **xong** | `paths.py`: đổi vị trí mặc định, thêm biến môi trường và kiểm tra dung lượng. Demo và `--check` dùng theo, bỏ `tempfile`. Thêm quy tắc 3 vào `test_layers.py` | STO-1, 2, 3 | Test giả lập ổ đầy; test không có file mới ngoài thư mục dữ liệu |
+| M1, **xong** | `process_tree.py`: dừng sạch khi `Ctrl+C`, đóng cửa sổ hoặc chương trình tự kết thúc | CTL-1 | `tests/test_stop.py` gửi `Ctrl+C` thật vào console riêng |
+| M1, **xong** | Chạy lại test và demo với giá trị mặc định | V1 | Kịch bản M1 trong spec 1 |
+| M2, **xong** | `core/ownership.py`, thêm glob JavaScript, `config_changed` | GATE-4, 5, 6 | `tests/test_guards.py`. Bỏ phần chặn thì cả 6 kiểu gian lận trong đó đều được tính là pass |
+| M2, **xong** | Chạy lệnh test trên `HEAD` trước | RUN-5 | `tests/test_guards.py` |
+| M2 | Lọc key khỏi log và commit. Cờ `--restricted` đã xong | SEC-2, 3 | Test với CLI giả |
+| M2, **xong** | `profiles.py`, `RoleSpec`, `--profile`, `--set`, model và effort trong adapter, log và màn hình, `--check` từng agent | ROLE-1 đến 8, RUN-4 | `tests/test_roles.py`. V6, V7, V8 cần agent thật |
+| M2, **xong** | `settings.py`, file mẫu, `--settings` | CFG-1 đến 6 | `tests/test_settings.py` |
+| M2 | Tách `core/router.py` với `RulesRouter`, đưa các ngưỡng ra cấu hình | ORC-2, giữ nguyên hành vi mặc định | Test cũ giữ nguyên và vẫn pass; test từng ngưỡng |
 | M2 | Chạy 5 đến 10 goal thật, ghi lại lúc phải can thiệp | RUN-3, FLOW | Nhật ký làm đầu vào cho spec workspace |
 | M3 | `core/state.py`: `state.json`, `--resume` | CTL-3 | Test ngắt tiến trình ở từng bước rồi chạy tiếp |
 | M3 | `control.jsonl`, `--stop`, `--approve-plan` | CTL-4, 5 | Test với agent đóng kịch bản |
 | M3 | `--list`, `--clean`, xóa bản sao khi đạt, hiện token | CTL-2, 6, STO-5, 6, MON-5 | Test branch còn nguyên sau khi dọn |
 | M3 | `AgentRouter`, chế độ `agent` | ORC-3, 4, 5, 6 | Test với model giả chọn đúng, chọn sai, trả lời "duyệt" và lỗi |
+| P1 | Tách vị trí dữ liệu và key theo cách chạy; kiểm tra công cụ còn thiếu; profile chỉ dùng Claude; demo không cần `pytest` | PUB-2 đến 7 | Test hai cách chạy trong `test_storage.py`, `test_env_file.py`; test với `PATH` trống |
+| P1 | `pyproject.toml`, README, `LICENSE`, `CHANGELOG.md`, tiếng Anh cho màn hình và file mẫu | PUB-1, 8 đến 11, 13, 14 | Build gói, liệt kê file, cài vào môi trường trống rồi chạy demo |
+| P1 | Hai workflow GitHub: chạy test, phát hành | PUB-15, 16 | Phát hành thử lên TestPyPI trước (V9) |
 | M4 | Viết spec 3 cho màn hình, rồi mở rộng monitor | WS, SEC-5 | Kịch bản M4 trong spec 1 |
 
 Quy trình cho mỗi việc: chốt yêu cầu trong spec, viết test có nhắc mã yêu cầu, viết code, rồi đổi cột trạng thái trong spec 1 thành "Có".
+
+## 11. Đóng gói và phát hành **[mới]**
+
+Áp dụng cho mốc P1 (PUB). Python vẫn là ngôn ngữ của lõi, vì phần lớn thời gian chạy là chờ agent và test.
+
+### 11.1 Hai cách chạy
+
+`paths.py` nhận ra cách chạy bằng một dấu hiệu: có file `agentflow.py` ngay cạnh package thì là mã nguồn, không có thì là bản đã cài. Gói phát hành vì vậy KHÔNG ĐƯỢC chứa ba file lệnh ở gốc.
+
+| | Từ mã nguồn | Bản đã cài |
+|---|---|---|
+| Lệnh | `python agentflow.py`, `monitor.py`, `demo.py` | `agentflow`, `agentflow-monitor`, `agentflow-demo` |
+| Dữ liệu mặc định | `agentflow-data` ở gốc ổ đĩa chứa mã nguồn | `agentflow-data` trong thư mục người dùng |
+| Key | `.env` cạnh `agentflow.py` | `keys.env` trong thư mục dữ liệu |
+
+`AGENTFLOW_HOME` thắng cả hai mặc định dữ liệu. Biến môi trường thắng cả hai file key.
+
+**Trên máy này:** bản đã cài mặc định ghi vào ổ C, nên phải đặt `AGENTFLOW_HOME=D:\agentflow-data` một lần trước khi dùng. `uv` cũng cần `UV_TOOL_DIR`, `UV_CACHE_DIR` và `UV_PYTHON_INSTALL_DIR` trỏ sang ổ D.
+
+### 11.2 Gói
+
+- `pyproject.toml` khai báo tên, phiên bản, `requires-python = ">=3.11"`, ba lệnh, và không có thư viện phụ thuộc. Công cụ build chỉ cần lúc tạo gói, không cài vào máy người dùng.
+- Kèm `monitor/static/*` và `config_template.toml`. Đây là hai chỗ dễ thiếu, vì chạy từ mã nguồn vẫn thấy bình thường.
+- Tác giả chỉ ghi tên, không ghi email.
+- Phiên bản theo dạng `0.MINOR.PATCH`. Khi còn là `0.x`, `MINOR` được phép đổi hành vi, nhưng vẫn phải theo PUB-14.
+
+### 11.3 Quy trình
+
+```mermaid
+flowchart LR
+    TAG[Tag v0.1.0] --> TEST[Test trên từng<br/>hệ điều hành]
+    TEST --> BUILD[Build gói]
+    BUILD --> TRY[Cài vào môi trường trống<br/>chạy demo]
+    TRY --> OK{Người dùng<br/>bấm duyệt}
+    OK --> PYPI[PyPI]
+```
+
+- Gói được cài thử phải chính là file được đưa lên, không build lại.
+- PyPI nhận gói qua **Trusted Publishing**: GitHub Actions chứng minh nó thuộc repo này, nên không cần lưu token.
+- PyPI không cho đăng lại một số phiên bản đã dùng. Bản lỗi thì đánh dấu thu hồi rồi phát hành số mới.
+
+**Người dùng phải tự làm:** tạo tài khoản PyPI, khai báo repo này trong Trusted Publishing, và bấm duyệt mỗi bản.
+
+### 11.4 Quyết định và phần phải thử
+
+| # | Quyết định | Lý do | Đánh đổi |
+|---|---|---|---|
+| A8 | Phát hành qua PyPI, chưa làm file `.exe` | Người dùng đã phải có `git` và CLI của agent; một gói dùng cho mọi hệ điều hành | Cần Python hoặc `uv` |
+| A9 | Bản đã cài lưu dữ liệu trong thư mục người dùng | Luôn có quyền ghi và dễ đoán | Trên Windows thường là ổ C, đường dẫn dài hơn. STO-3 vẫn chặn khi ổ gần đầy |
+| A10 | Key ở `keys.env`, không phải `.env` | App đích không vô tình nạp nhầm key | Khác với tên quen thuộc |
+
+| # | Câu hỏi | Cách thử | Nếu không được |
+|---|---|---|---|
+| V9 | Gói cài được và demo chạy trên máy sạch? | TestPyPI, rồi Windows Sandbox hoặc máy ảo của GitHub | Sửa trước khi lên PyPI |
+| V10 | `Ctrl+C`, dừng tiến trình con và toàn bộ test có đạt trên Linux, macOS? | Máy chạy tự động của GitHub | Không công bố hỗ trợ hệ đó (PUB-15) |
+| V11 | Đường dẫn trong thư mục người dùng có vượt 260 ký tự với `node_modules` không? | Chạy lệnh cài đặt của một repo JavaScript thật | Khuyên đặt `AGENTFLOW_HOME` ở đường dẫn ngắn |
