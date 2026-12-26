@@ -17,6 +17,7 @@ from urllib.parse import unquote
 from agentflow.console import utf8_console
 from agentflow.monitor.runs import Runs
 from agentflow.paths import runs_root
+from agentflow.settings import load_settings
 
 STATIC = Path(__file__).with_name("static")
 KINDS = {".html": "text/html", ".css": "text/css", ".js": "text/javascript"}
@@ -109,18 +110,23 @@ class Server(ThreadingHTTPServer):
 def main() -> int:
     utf8_console()
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--port", type=int, default=8765)
+    ap.add_argument("--port", type=int, help="default: [monitor] in config.toml, or 8765")
     ap.add_argument("--no-browser", action="store_true")
     a = ap.parse_args()
+    try:
+        settings = load_settings().monitor
+    except ValueError as exc:
+        raise SystemExit(f"Not started: {exc}")
+    port = settings.port if a.port is None else a.port
     root = runs_root()
     root.mkdir(parents=True, exist_ok=True)
     try:
-        server = Server(("127.0.0.1", a.port), make_handler(Runs(root)))
+        server = Server(("127.0.0.1", port), make_handler(Runs(root)))
     except OSError as exc:
-        raise SystemExit(f"Port {a.port} is not available ({exc}). Try --port {a.port + 1}.")
-    url = f"http://127.0.0.1:{a.port}"
+        raise SystemExit(f"Port {port} is not available ({exc}). Try --port {port + 1}.")
+    url = f"http://127.0.0.1:{port}"
     print(f"Monitor: {url}\nRuns:    {root}\nCtrl+C to stop (this does not stop the agents).", flush=True)
-    if not a.no_browser:
+    if settings.open_browser and not a.no_browser:
         webbrowser.open(url)
     try:
         server.serve_forever()

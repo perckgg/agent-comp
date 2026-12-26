@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from agentflow.agents.base import AgentError, Emit, describe_tool, flat_text, stream_json, structured
+from agentflow.config import EFFORTS, ConfigError
 from agentflow.process import clean_env
 
 
@@ -17,6 +18,8 @@ class AntigravityAgent:
     name: str = "Antigravity"
     timeout: float = 1800
     model: str | None = None
+    effort: str | None = None
+    note: str = ""
     command: tuple[str, ...] = ("agy",)
 
     def run(self, prompt: str, cwd: Path, schema: dict[str, Any] | None, emit: Emit) -> dict[str, Any]:
@@ -25,6 +28,8 @@ class AntigravityAgent:
             cmd += ["--json-schema", json.dumps(schema)]
         if self.model:
             cmd += ["--model", self.model]
+        if self.effort:
+            cmd += ["--effort", self.effort]
         result: dict[str, Any] = {}
         seen: set[Any] = set()
         text: list[str] = []
@@ -60,3 +65,10 @@ class AntigravityAgent:
             raise AgentError(f"{self.name}: {result.get('status')}: {flat_text(result.get('error'))}")
         reply = structured(self.name, result, schema) if schema else {"text": str(result.get("response", ""))}
         return reply | {"_usage": result.get("usage")}
+
+
+def antigravity_effort(model: str | None, effort: str | None) -> tuple[str | None, str]:
+    """Returns (level to ask for, what is not certain). https://antigravity.google/docs/cli/headless.md"""
+    if effort and model and model.endswith(tuple(f"-{level}" for level in EFFORTS)):
+        raise ConfigError(f"the model `{model}` already names an effort level, so leave out effort `{effort}`")
+    return effort, "which levels exist depends on the model" if effort else ""

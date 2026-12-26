@@ -1,6 +1,6 @@
 // Connects to monitor.py, keeps the selection, and draws header, lanes, feed and tabs.
 import { $, el, span } from "./dom.js";
-import { END, ROLES, role, tone } from "./labels.js";
+import { END, ROLES, role, tone, who } from "./labels.js";
 import { PANELS } from "./panels.js";
 import { apply, fresh, liveStep, nowTs } from "./state.js";
 
@@ -46,7 +46,12 @@ function renderHeader(live) {
 
 function notice() {
   if (!S.online) return "Mất kết nối tới monitor.py. Đang tự kết nối lại; nếu không được, hãy chạy lại python monitor.py.";
-  if (S.finish?.status === "APPROVED") return `Kết quả ở branch ${S.run.branch}, chưa merge. Hãy đọc tab Code đã đổi trước khi merge.`;
+  if (S.finish?.status === "APPROVED") {
+    const files = S.finish.config_changes ?? [];
+    return `Kết quả ở branch ${S.run.branch}, chưa merge. Hãy đọc tab Code đã đổi trước khi merge.`
+      + (files.length ? `\nXem kỹ các file có thể ảnh hưởng tới test: ${files.join(", ")}.` : "");
+  }
+  if (S.finish?.kept === false) return `${S.finish.detail}\nChưa gọi agent nào.`;
   if (S.finish) return `${S.finish.detail || ""}\nCode đã commit vẫn còn ở branch ${S.run.branch}.`.trim();
   if (!S.alive) return `Không còn nhận tín hiệu từ agentflow.py: terminal đã đóng hoặc máy vừa ngủ. Code đã commit vẫn còn ở branch ${S.run.branch}.`;
   return "";
@@ -59,6 +64,8 @@ function renderLanes(live) {
       const lane = el("div", "lane " + tone(id, S.run.agents[id])), name = el("div", "label");
       lane.dataset.role = id;
       name.append(el("b", "", label), el("span", "", id === "gate" ? "máy tự chạy" : S.run.agents[id]));
+      const chosen = S.run.roles?.[id];  // runs from before this was logged have none
+      if (chosen) name.title = who(chosen) + (chosen.note ? `. ${chosen.note}` : "");
       lane.append(name, el("div", "track"));
       box.append(lane);
     }
@@ -94,7 +101,7 @@ function renderFeed() {
   if (shownFeed?.id !== step.id) { feed.replaceChildren(); shownFeed = { id: step.id, n: 0 }; box.scrollTop = 0; }
   const { label } = role(step.role);
   head.className = feed.className = tone(step.role, step.agent);
-  head.textContent = (step.role === "gate" ? label : `${step.agent}: ${label.toLowerCase()}`) + (step.round ? `, vòng ${step.round}` : ", trước vòng 1");
+  head.textContent = (step.role === "gate" ? label : `${who(step)}: ${label.toLowerCase()}`) + (step.round ? `, vòng ${step.round}` : ", trước vòng 1");
   $("follow").textContent = S.finish ? "Xem bước cuối" : "Xem bước đang chạy";
   $("follow").hidden = picked == null || picked === S.steps.at(-1).id;
   const bottom = box.scrollHeight - box.scrollTop - box.clientHeight < 40;

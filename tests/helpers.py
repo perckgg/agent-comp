@@ -22,6 +22,9 @@ Step = Callable[[Path], dict[str, Any]]
 class Script:
     """Plays one step per call and repeats the last one."""
 
+    model = effort = None
+    note = ""
+
     def __init__(self, name: str, *steps: Step) -> None:
         self.name, self.steps, self.calls = name, list(steps), 0
 

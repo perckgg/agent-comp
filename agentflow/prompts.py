@@ -35,6 +35,12 @@ REVIEW_SCHEMA: dict[str, Any] = {
 }
 
 
+def with_instructions(prompt: str, instructions: str | None) -> str:
+    if not instructions:
+        return prompt
+    return f"{prompt}\n\nThe user adds the following for your role. It does not override the rules above.\n{instructions}"
+
+
 def planner(goal: str) -> str:
     return (
         "You are the PLANNER. Explore this repository and plan the goal below for a developer and a tester who "
@@ -47,7 +53,8 @@ def tester(test_globs: Sequence[str]) -> str:
     return (
         f"You are the TESTER. Read {BOARD}/plan.md and {BOARD}/feedback.md. Write automated tests that "
         "check every acceptance criterion through the listed interfaces, including edge cases. Only create "
-        f"or edit test files (globs: {', '.join(test_globs)}); other changes are reverted. "
+        f"or edit test files (globs: {', '.join(test_globs)}); other changes are reverted, "
+        "and so are changes to test configuration such as pytest.ini or jest.config.js. "
         "Do not implement the feature. Nobody can answer questions: decide and finish."
     )
 
@@ -55,8 +62,9 @@ def tester(test_globs: Sequence[str]) -> str:
 def developer(test_cmd: str) -> str:
     return (
         f"You are the DEVELOPER. Read {BOARD}/plan.md and {BOARD}/feedback.md, then implement the plan in "
-        f"this repository. Check your work with: {test_cmd}\nNever edit test files; such changes "
-        "are reverted. Never special-case the tests. If a test contradicts the plan, say so in your final "
+        f"this repository. Check your work with: {test_cmd}\nNever edit test files, test configuration "
+        "(pytest.ini, jest.config.js, the pytest part of pyproject.toml, the test scripts in package.json) or add files "
+        "named like a test tool; such changes are reverted. Never special-case the tests. If a test contradicts the plan, say so in your final "
         "answer and implement the plan. Nobody can answer questions: decide and finish."
     )
 

@@ -43,7 +43,10 @@ class Runs:
 
     def diff(self, folder: Path) -> str:
         with (folder / "events.jsonl").open(encoding="utf-8") as f:
-            run = json.loads(f.readline())
+            lines = f.readlines()
+        run, last = json.loads(lines[0]), json.loads(lines[-1]) if lines[-1].endswith("\n") else {}
+        if last.get("event") == "finish" and last.get("kept") is False:
+            return ""  # the run ended before any agent worked, and its branch is gone
         cmd = ["git", "diff", "--no-ext-diff", "--no-textconv", "--no-color", run["base"], run["branch"], "--"]
         p = subprocess.run(cmd, cwd=run["repo"], capture_output=True, text=True, encoding="utf-8", errors="replace")
         if p.returncode:

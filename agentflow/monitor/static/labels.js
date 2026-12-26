@@ -14,6 +14,12 @@ export const role = (id) => ROLES.find((r) => r.id === id);
 const TONE = { Claude: "claude", Antigravity: "agy", DeepSeek: "deepseek" };
 export const tone = (roleId, agent) => (roleId === "gate" ? "machine" : TONE[agent] || "machine");
 
+/** "DeepSeek (deepseek-flash, effort max)", leaving out what was not chosen. */
+export const who = ({ agent, model, effort }) => {
+  const details = [model, effort && `effort ${effort}`].filter(Boolean).join(", ");
+  return details ? `${agent} (${details})` : agent;
+};
+
 /** Result.status in core/flow.py to [title, CSS class]. */
 export const END = {
   APPROVED: ["Đã đạt", "good"],

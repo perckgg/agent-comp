@@ -8,7 +8,6 @@ from __future__ import annotations
 import argparse
 import subprocess
 import sys
-import tempfile
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -18,6 +17,8 @@ from agentflow.agents.base import Emit
 from agentflow.config import Config
 from agentflow.console import utf8_console
 from agentflow.core.flow import Flow
+from agentflow.core.preflight import PreflightError
+from agentflow.paths import new_folder
 
 GOAL = "Viết hàm parse_duration(text) đổi chuỗi như '1h30m' thành số giây, báo ValueError khi chuỗi sai."
 PLAN = {
@@ -78,6 +79,9 @@ Step = tuple[list[tuple[str, str]], dict[str, str], dict[str, Any]]
 
 
 class Actor:
+    model = effort = None
+    note = ""
+
     def __init__(self, name: str, pace: float, *steps: Step) -> None:
         self.name, self.pace, self.steps = name, pace, list(steps)
 
@@ -136,14 +140,17 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--pace", type=float, default=1.5, help="seconds between actions")
     pace: float = ap.parse_args().pace
-    repo = Path(tempfile.mkdtemp(prefix="agentflow-")) / "demo"
+    repo = new_folder("demo") / "demo"
     repo.mkdir()
     (repo / "README.md").write_text("demo\n")
     (repo / "conftest.py").write_text("")
     git = ["git", "-c", "user.name=demo", "-c", "user.email=demo@localhost"]
     for args in (["init", "-q"], ["add", "."], ["commit", "-qm", "init"]):
         subprocess.run([*git, *args], cwd=repo, check=True)
-    result = build(repo, pace).run()
+    try:
+        result = build(repo, pace).run()
+    except PreflightError as exc:
+        raise SystemExit(str(exc))
     print(f"\n{result.status} after {result.rounds} round(s)")
     return 0 if result.status == "APPROVED" else 1
 

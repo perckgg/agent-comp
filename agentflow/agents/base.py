@@ -19,6 +19,9 @@ class AgentError(RuntimeError):
 
 class Agent(Protocol):
     name: str
+    model: str | None  # None: whatever the CLI uses by default
+    effort: str | None  # the level that is really used, which may differ from the one asked for
+    note: str  # why it differs, for the user
 
     def run(self, prompt: str, cwd: Path, schema: dict[str, Any] | None, emit: Emit) -> dict[str, Any]: ...
 

@@ -1,0 +1,70 @@
+# Cấu hình agentflow. Sửa rồi lưu, lần chạy sau sẽ dùng.
+# Cờ trên dòng lệnh thắng file này. Xóa một dòng thì dùng mặc định.
+# KHÔNG ghi API key ở đây: key nằm trong file .env cạnh agentflow.py.
+# Đường dẫn Windows viết bằng dấu /, ví dụ "D:/tools/claude.exe".
+
+default_profile = "co-agy"       # tên một [profiles.*] ở cuối file
+
+
+# ---------- Lệnh chạy (CLI) ----------
+[run]
+test_cmd = "python -m pytest -q"  # lệnh test của repo cần làm
+# setup_cmd = "npm ci"            # chạy một lần trước khi bắt đầu
+# test_globs = ["tests/*", "*.test.ts"]  # file thuộc về tester; đặt là thay cả danh sách mặc định
+max_rounds = 6                    # số vòng sửa code tối đa
+red_check = true                  # test mới phải fail trước khi có code; refactor thì đặt false
+allow_failing_baseline = false    # true: vẫn chạy dù lệnh test đang fail sẵn, ví dụ npm test khi chưa có test nào
+test_timeout_minutes = 10
+retry_delay_seconds = 20          # chờ trước khi gọi lại agent bị lỗi
+
+[storage]                         # ổ còn ít hơn mức này thì không bắt đầu
+min_free_data_gb = 5              # ổ chứa agentflow-data
+min_free_system_gb = 2            # ổ C
+
+[monitor]
+port = 8765
+open_browser = true
+
+
+# ---------- Từng agent ----------
+# model và effort ở đây dùng cho mọi vai của agent đó, trừ khi vai tự chọn trong profile.
+# effort: low, medium, high, xhigh, max
+
+[agents.claude]
+command = "claude"
+timeout_minutes = 30              # thời gian tối đa cho một lượt
+# model = "opus"
+# effort = "high"
+
+[agents.deepseek]                 # chạy trong Claude Code, chỉ có effort low, high, max
+timeout_minutes = 30
+# model = "deepseek-flash[1m]"
+# effort = "max"
+helper_model = "deepseek-flash"   # model cho việc phụ
+# base_url = "https://api.deepseek.com/anthropic"
+
+[agents.antigravity]              # chỉ nhận vai tester
+command = "agy"
+timeout_minutes = 30
+# model = ""                      # xem tên bằng lệnh: agy models
+
+
+# ---------- Ai làm vai nào ----------
+# Vai: planner, tester, dev, reviewer. Agent: claude, deepseek, antigravity.
+# Chọn cho một lần chạy: --profile khong-agy, hoặc --set dev.effort=max
+
+[profiles.co-agy.roles]
+planner  = { agent = "claude" }
+tester   = { agent = "antigravity" }
+dev      = { agent = "deepseek" }
+reviewer = { agent = "claude" }
+
+[profiles.khong-agy.roles]
+planner  = { agent = "claude" }
+tester   = { agent = "claude", model = "sonnet" }
+dev      = { agent = "deepseek", effort = "max" }
+reviewer = { agent = "claude" }
+
+# Chỉ dẫn thêm cho từng vai, không bắt buộc:
+# [profiles.khong-agy.instructions]
+# dev = "Theo quy ước đặt tên có sẵn trong repo."

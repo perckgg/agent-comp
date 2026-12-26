@@ -1,4 +1,4 @@
-"""Child processes: run them, stream their output, kill the whole tree, keep credentials out."""
+"""Child processes: run them, stream their output, keep credentials out."""
 from __future__ import annotations
 
 import os
@@ -9,33 +9,30 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
+from agentflow.paths import child_env
+from agentflow.process_tree import ProcessTree
+
 SECRET_PREFIXES = ("ANTHROPIC_", "DEEPSEEK_", "GEMINI_", "GOOGLE_", "CLAUDE_CODE_")
-
-
-def kill_tree(proc: subprocess.Popen[str]) -> None:
-    if proc.poll() is not None:
-        return
-    if sys.platform == "win32":
-        subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True)
-    else:
-        os.killpg(proc.pid, signal.SIGKILL)
-    proc.wait()
 
 
 def run_proc(
     cmd: list[str], cwd: Path, env: dict[str, str], timeout: float, stdin: str = "",
     on_line: Callable[[str], None] | None = None,
 ) -> tuple[int, str, str]:
-    """Run to the end while passing stdout lines on. Timeout and Ctrl+C kill the whole process tree."""
-    proc = subprocess.Popen(
-        cmd, cwd=cwd, env=env, text=True, encoding="utf-8", errors="replace", bufsize=1,
+    """Run to the end while passing stdout lines on. Nothing the program started outlives this call.
+
+    Every agent, setup and test command starts here, so none of them can fill the system's temp folder.
+    """
+    tree = ProcessTree(
+        cmd, cwd=cwd, env=env | child_env(cwd), text=True, encoding="utf-8", errors="replace", bufsize=1,
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-        start_new_session=sys.platform != "win32",
     )
+    proc = tree.proc
     assert proc.stdin and proc.stdout and proc.stderr
     out: list[str] = []
     err: list[str] = []
@@ -58,9 +55,9 @@ def run_proc(
         threading.Thread(target=pump, args=(proc.stderr, err, None), daemon=True),
         threading.Thread(target=feed, args=(proc.stdin,), daemon=True),
     ]
-    for t in threads:
-        t.start()
     try:
+        for t in threads:
+            t.start()
         # Short waits, because on Windows one long wait cannot be interrupted by Ctrl+C.
         deadline = time.monotonic() + timeout
         while True:
@@ -71,10 +68,29 @@ def run_proc(
                 if time.monotonic() > deadline:
                     raise
     finally:
-        kill_tree(proc)
+        tree.kill()
         for t in threads:
-            t.join(timeout=5)
+            if t.ident:  # started
+                t.join(timeout=5)
     return code, "".join(out), "".join(err)
+
+
+@contextmanager
+def only_first_ctrl_c() -> Iterator[None]:
+    """The first Ctrl+C stops the work. Impatient further ones must not cut the cleanup short."""
+    if threading.current_thread() is not threading.main_thread():
+        yield  # Ctrl+C never arrives here
+        return
+
+    def stop(_signal: int, _frame: Any) -> None:
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        raise KeyboardInterrupt
+
+    before = signal.signal(signal.SIGINT, stop)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGINT, before)
 
 
 def split_command(command: str) -> list[str]:

@@ -45,6 +45,7 @@ def test_agent_commits_are_not_a_way_around_ownership(repo: Path) -> None:
         return {"text": ""}
     f = flow(repo, Script("t", write(tests__test_calc=GOOD_TEST)), Script("d", sneaky), Script("r", say("approve")))
     assert f.run().status == "APPROVED"
+    assert f.ws.git("ls-tree", "-r", "--name-only", "HEAD").split() == ["README.md", "calc.py", "tests/test_calc.py"]
     assert (f.ws.path / "tests/test_calc.py").read_text() == GOOD_TEST
 
 

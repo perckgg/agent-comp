@@ -10,13 +10,20 @@ export const fresh = () => ({
 const HANDLERS = {
   run(S, e) { S.run = e; },
   start(S, e) {
-    const step = { id: e.step, role: e.role, agent: e.agent, round: e.round, from: e.ts, to: null, state: "", items: [] };
+    const step = {
+      id: e.step, role: e.role, agent: e.agent, model: e.model, effort: e.effort, round: e.round,
+      from: e.ts, to: null, state: "", items: [],
+    };
     S.steps.push(step);
     S.byId.set(e.step, step);
     if (e.attempt > 1) step.items.push(["note", "Thử lại lần 2."]);
   },
   activity(S, e, step) { step?.items.push([e.kind, e.text]); },
-  done(S, e, step) { if (step) step.to = e.ts; },
+  done(S, e, step) {
+    if (!step) return;
+    step.to = e.ts;
+    step.model = e.model_used ?? step.model;
+  },
   error(S, e, step) {
     if (!step) return;
     step.to = e.ts;
@@ -29,11 +36,21 @@ const HANDLERS = {
     latest?.items.push(["note", "Đã commit: " + e.files.join(", ")]);
   },
   violation(S, e, step, latest) {
-    latest?.items.push(["error", "Đã hoàn tác vì sửa file không thuộc quyền: " + e.reverted.join(", ")]);
+    latest?.items.push(["error", "Đã hoàn tác, không được sửa các file này: " + e.reverted.join(", ")]);
   },
   gate(S, e, step) {
     S.gate = e;
     if (step) { step.to = e.ts; step.state = e.passed ? "pass" : "fail"; }
+  },
+  preflight(S, e, step) {
+    S.gate = { ...e, passed: e.ok };
+    if (!step) return;
+    step.to = e.ts;
+    step.state = e.ok ? "pass" : "fail";
+    step.items.push(e.ok ? ["note", "Thử lệnh test trước khi gọi agent: chạy được."] : ["error", e.reason]);
+  },
+  config_changed(S, e, step, latest) {
+    latest?.items.push(["note", "Có thể ảnh hưởng tới test, nên xem kỹ: " + e.files.join(", ")]);
   },
   review(S, e, step) {
     S.review = e;
